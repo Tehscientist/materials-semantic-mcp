@@ -1,0 +1,138 @@
+# Governed metric definitions — the semantic layer.
+#
+# This file IS the product. The MCP server exposes these definitions to
+# agents; queries are computed FROM them. Agents never see tables or SQL.
+# Change a definition here and every consumer inherits it — one source of
+# truth, versioned in git.
+#
+# Field contract per metric:
+#   title        human name
+#   definition   plain-English meaning (this text ships in tool descriptions)
+#   kind         ratio | mean
+#   table        fact table the metric is computed over
+#   numerator    SQL boolean/numeric expr (ratio) or value expr (mean)
+#   denominator  SQL boolean expr selecting the population (ratio only)
+#   where        optional SQL predicate restricting the population
+#   unit         ratio | hours | index_0_5
+#   grain        the row grain the metric aggregates over
+#   dimensions   allowed group-bys — anything else is rejected (governance)
+#   access       public | engineering  (supplier-identifying data is gated)
+#   provenance   source system lineage
+#   owner        accountable team
+version: 1
+metrics:
+  first_pass_yield:
+    title: First-Pass Yield
+    definition: >-
+      Share of test runs that pass on the first attempt, with no retest.
+      A retested pass does NOT count — this is the strictest yield reading.
+    kind: ratio
+    table: test_runs
+    numerator: "first_pass = 1"
+    denominator: "1 = 1"
+    unit: ratio
+    grain: test_run
+    dimensions: [test_type, polymer_family, supplier, month]
+    access: public
+    provenance: synthetic-lims v1
+    owner: materials-engineering
+
+  esc_failure_rate:
+    title: ESC Failure Rate
+    definition: >-
+      Share of environmental stress cracking (ESC) test runs that failed.
+      Population is ESC runs only.
+    kind: ratio
+    table: test_runs
+    numerator: "passed = 0"
+    denominator: "1 = 1"
+    where: "test_type = 'ESC'"
+    unit: ratio
+    grain: test_run
+    dimensions: [polymer_family, supplier, month]
+    access: public
+    provenance: synthetic-lims v1
+    owner: materials-engineering
+
+  mean_time_to_crack:
+    title: Mean Time to Crack
+    definition: >-
+      Average hours until crack initiation across ESC runs that cracked.
+      Runs that never cracked are excluded — this is NOT a survival metric.
+    kind: mean
+    table: test_runs
+    numerator: time_to_crack_hours
+    where: "test_type = 'ESC' AND time_to_crack_hours IS NOT NULL"
+    unit: hours
+    grain: test_run
+    dimensions: [polymer_family, supplier, month]
+    access: public
+    provenance: synthetic-lims v1
+    owner: materials-engineering
+
+  batch_acceptance_rate:
+    title: Batch Acceptance Rate
+    definition: >-
+      Share of received batches dispositioned as accepted at incoming
+      inspection.
+    kind: ratio
+    table: batches
+    numerator: "accepted = 1"
+    denominator: "1 = 1"
+    unit: ratio
+    grain: batch
+    dimensions: [polymer_family, supplier, month]
+    access: public
+    provenance: synthetic-qms v1
+    owner: supplier-quality
+
+  wet_patch_severity_index:
+    title: Wet Patch Severity Index
+    definition: >-
+      Mean surface-effect severity (0 = none, 5 = severe) across wet-patch
+      chemical exposure runs.
+    kind: mean
+    table: test_runs
+    numerator: severity
+    where: "test_type = 'wet_patch' AND severity IS NOT NULL"
+    unit: index_0_5
+    grain: test_run
+    dimensions: [polymer_family, supplier, month]
+    access: public
+    provenance: synthetic-lims v1
+    owner: materials-engineering
+
+  cert_compliance_rate:
+    title: Certificate Compliance Rate
+    definition: >-
+      Share of received batches with a certificate of analysis (CoA) on
+      file at receipt.
+    kind: ratio
+    table: batches
+    numerator: "coa_received = 1"
+    denominator: "1 = 1"
+    unit: ratio
+    grain: batch
+    dimensions: [polymer_family, supplier, month]
+    access: public
+    provenance: synthetic-qms v1
+    owner: supplier-quality
+
+# Dimension registry: how each dimension resolves to SQL, and its access rule.
+dimensions:
+  test_type:
+    expr: "test_runs.test_type"
+    tables: [test_runs]
+    access: public
+  polymer_family:
+    expr: "materials.polymer_family"
+    tables: [test_runs, batches]
+    access: public
+  supplier:
+    expr: "suppliers.name"
+    tables: [test_runs, batches]
+    access: engineering   # supplier identity is gated; masked for public role
+  month:
+    expr: "strftime('%Y-%m', {date_col})"
+    tables: [test_runs, batches]
+    access: public

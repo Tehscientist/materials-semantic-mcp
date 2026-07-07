@@ -1,0 +1,115 @@
+"""The governed surface: definitions drive computation; violations reject."""
+
+import sqlite3
+
+import pytest
+
+from semantic_layer import SemanticError
+
+
+def test_list_metrics_carries_definitions(layer):
+    metrics = layer.list_metrics()
+    names = {m["name"] for m in metrics}
+    assert "first_pass_yield" in names
+    for m in metrics:
+        assert m["definition"], f"{m['name']} has no definition"
+        assert m["dimensions"], f"{m['name']} allows no dimensions"
+
+
+def test_first_pass_yield_matches_manual_sql(layer, lab_db):
+    """The semantic layer's answer must equal the hand-written ground truth."""
+    got = layer.query_metric("first_pass_yield")["rows"][0]["value"]
+    with sqlite3.connect(lab_db) as conn:
+        expected = conn.execute(
+            "SELECT CAST(SUM(first_pass) AS REAL) / COUNT(*) FROM test_runs"
+        ).fetchone()[0]
+    assert got == pytest.approx(expected, abs=1e-4)
+
+
+def test_esc_failure_rate_population_is_esc_only(layer, lab_db):
+    got = layer.query_metric("esc_failure_rate")["rows"][0]
+    with sqlite3.connect(lab_db) as conn:
+        expected = conn.execute(
+            "SELECT CAST(SUM(CASE WHEN passed=0 THEN 1 ELSE 0 END) AS REAL)"
+            " / COUNT(*) FROM test_runs WHERE test_type='ESC'"
+        ).fetchone()[0]
+    assert got["value"] == pytest.approx(expected, abs=1e-4)
+
+
+def test_mean_time_to_crack_excludes_uncracked(layer, lab_db):
+    got = layer.query_metric("mean_time_to_crack")["rows"][0]
+    with sqlite3.connect(lab_db) as conn:
+        expected = conn.execute(
+            "SELECT AVG(time_to_crack_hours) FROM test_runs "
+            "WHERE test_type='ESC' AND time_to_crack_hours IS NOT NULL"
+        ).fetchone()[0]
+    assert got["value"] == pytest.approx(expected, abs=1e-4)
+
+
+def test_group_by_allowed_dimension(layer):
+    out = layer.query_metric("first_pass_yield", dimensions=["test_type"])
+    types = {r["test_type"] for r in out["rows"]}
+    assert types == {"ESC", "wet_patch", "tensile"}
+    # every group reports its sample size
+    assert all(r["n"] > 0 for r in out["rows"])
+
+
+def test_disallowed_dimension_rejected(layer):
+    with pytest.raises(SemanticError, match="not allowed"):
+        layer.query_metric("cert_compliance_rate", dimensions=["test_type"])
+
+
+def test_unknown_metric_rejected(layer):
+    with pytest.raises(SemanticError, match="Unknown metric"):
+        layer.query_metric("profit_margin")
+
+
+def test_supplier_masked_for_public_role(layer):
+    out = layer.query_metric("esc_failure_rate", dimensions=["supplier"], role="public")
+    assert out["masked_dimensions"] == ["supplier"]
+    assert {r["supplier"] for r in out["rows"]} == {"MASKED"}
+    # aggregates still split per real supplier under the mask
+    assert len(out["rows"]) > 1
+
+
+def test_supplier_visible_for_engineering_role(layer):
+    out = layer.query_metric(
+        "esc_failure_rate", dimensions=["supplier"], role="engineering"
+    )
+    names = {r["supplier"] for r in out["rows"]}
+    assert "MASKED" not in names
+    assert any(n.startswith("SUP-") for n in names)
+
+
+def test_public_role_cannot_filter_on_gated_dimension(layer):
+    with pytest.raises(SemanticError, match="requires role 'engineering'"):
+        layer.query_metric(
+            "esc_failure_rate", filters={"supplier": "SUP-003"}, role="public"
+        )
+
+
+def test_filters_parameterized_no_injection(layer):
+    """A hostile filter value must be treated as data, never as SQL."""
+    out = layer.query_metric(
+        "first_pass_yield",
+        filters={"test_type": "ESC' OR '1'='1"},
+    )
+    assert out["rows"][0]["n"] == 0 or out["rows"][0]["value"] is None
+
+
+def test_answers_carry_definition_and_version(layer):
+    out = layer.query_metric("batch_acceptance_rate")
+    assert out["definitions_version"] == 1
+    assert "accepted" in out["definition"]
+
+
+def test_generator_is_deterministic(tmp_path):
+    from generate_dataset import generate
+
+    a = generate(tmp_path / "a.db", seed=7, scale=0.3)
+    b = generate(tmp_path / "b.db", seed=7, scale=0.3)
+    assert a == b
+    with sqlite3.connect(tmp_path / "a.db") as ca, sqlite3.connect(tmp_path / "b.db") as cb:
+        ra = ca.execute("SELECT * FROM test_runs ORDER BY id LIMIT 20").fetchall()
+        rb = cb.execute("SELECT * FROM test_runs ORDER BY id LIMIT 20").fetchall()
+    assert ra == rb

@@ -1,0 +1,102 @@
+"""Provenance rules: dispositions are enforced, not suggested."""
+
+from datetime import datetime, timedelta, timezone
+
+import pytest
+
+from memory import MemoryError
+
+NOW = datetime(2026, 7, 7, 20, 0, tzinfo=timezone.utc)
+
+
+def test_agent_writes_observed_and_inferred(store):
+    m1 = store.remember("SUP-003 ESC failure rate is 2x fleet average",
+                        "fact", "observed", "query_metric esc_failure_rate")
+    m2 = store.remember("PMMA parts likely need pre-dry before ESC testing",
+                        "fact", "inferred", "reasoning over run notes")
+    assert m1["provenance"] == "observed"
+    assert m2["provenance"] == "inferred"
+
+
+def test_agent_cannot_write_confirmed_or_authoritative(store):
+    for level in ("user-confirmed", "authoritative"):
+        with pytest.raises(MemoryError, match="requires a human"):
+            store.remember("x", "fact", level, "s", actor="agent")
+
+
+def test_unlabeled_memory_rejected_as_uncontrolled_document(store):
+    with pytest.raises(MemoryError, match="uncontrolled document"):
+        store.remember("x", "fact", "", "s")
+    with pytest.raises(MemoryError, match="uncontrolled document"):
+        store.remember("x", "fact", "vibes", "s")
+
+
+def test_memory_requires_source(store):
+    with pytest.raises(MemoryError, match="source"):
+        store.remember("x", "fact", "observed", "  ")
+
+
+def test_human_confirmation_promotes_and_timestamps(store):
+    m = store.remember("wet_patch severity >2 is a fail", "definition",
+                       "inferred", "read from metrics.yaml")
+    assert m["confirmed_at"] is None
+    c = store.confirm(m["id"], actor="human", level="authoritative")
+    assert c["provenance"] == "authoritative"
+    assert c["confirmed_at"] is not None
+
+
+def test_agent_cannot_confirm(store):
+    m = store.remember("x", "fact", "observed", "s")
+    with pytest.raises(MemoryError, match="Only a human"):
+        store.confirm(m["id"], actor="agent")
+
+
+def test_recall_orders_by_authority_then_recency(store):
+    store.remember("inferred thing", "fact", "inferred", "s", now=NOW)
+    m2 = store.remember("observed thing", "fact", "observed", "s",
+                        now=NOW + timedelta(minutes=1))
+    m3 = store.remember("confirmed thing", "fact", "observed", "s",
+                        now=NOW + timedelta(minutes=2))
+    store.confirm(m3["id"], actor="human")
+    got = [m["content"] for m in store.recall()]
+    assert got == ["confirmed thing", "observed thing", "inferred thing"]
+
+
+def test_recall_excludes_stale_and_deprecated_by_default(store):
+    old = store.remember("old unconfirmed", "fact", "observed", "s",
+                         now=NOW - timedelta(days=45))
+    dep = store.remember("wrong thing", "fact", "inferred", "s", now=NOW)
+    store.deprecate(dep["id"], "was incorrect")
+    swept = store.sweep_stale(max_age_days=30, now=NOW)
+    assert old["id"] in swept
+    assert store.recall() == []
+    assert {m["content"] for m in store.recall(include_stale=True)} == {"old unconfirmed"}
+
+
+def test_sweep_never_stales_confirmed_memories(store):
+    m = store.remember("keep me", "fact", "observed", "s",
+                       now=NOW - timedelta(days=90))
+    store.confirm(m["id"], actor="human", now=NOW - timedelta(days=89))
+    assert store.sweep_stale(max_age_days=30, now=NOW) == []
+    assert store.recall()[0]["content"] == "keep me"
+
+
+def test_supersedes_deprecates_prior(store):
+    m1 = store.remember("ESC dwell is 24h", "definition", "observed", "s")
+    m2 = store.remember("ESC dwell is 48h per updated SOP", "correction",
+                        "observed", "s", supersedes=m1["id"])
+    recalled = store.recall()
+    assert [m["id"] for m in recalled] == [m2["id"]]
+    everything = store.recall(include_deprecated=True)
+    assert {m["id"] for m in everything} == {m1["id"], m2["id"]}
+
+
+def test_supersedes_missing_id_rejected(store):
+    with pytest.raises(MemoryError, match="does not exist"):
+        store.remember("x", "fact", "observed", "s", supersedes=999)
+
+
+def test_deprecation_requires_reason(store):
+    m = store.remember("x", "fact", "observed", "s")
+    with pytest.raises(MemoryError, match="reason"):
+        store.deprecate(m["id"], "   ")
