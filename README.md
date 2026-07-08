@@ -75,7 +75,7 @@ memories never age out silently — humans deprecate them with a reason.
 ```bash
 pip install -r requirements.txt
 python src/generate_dataset.py --db data/lab.db        # synthetic, seeded
-python -m pytest tests/ -q                              # 25 tests
+python -m pytest tests/ -q                              # 33 tests
 MCP_ROLE=engineering python src/server.py --db data/lab.db
 ```
 
