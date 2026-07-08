@@ -18,12 +18,14 @@ import os
 import sys
 from pathlib import Path
 
+import yaml
+
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from mcp.server.fastmcp import FastMCP
 
 from memory import MemoryStore
-from semantic_layer import SemanticLayer
+from semantic_layer import DEFAULT_DEFS, SemanticLayer
 
 parser = argparse.ArgumentParser()
 parser.add_argument("--db", type=Path, default=Path("data/lab.db"))
@@ -108,6 +110,45 @@ def deprecate_memory(memory_id: int, reason: str) -> dict:
     """Retire a memory with a reason (audit trail). Deprecated memories
     stay on file but never surface in default recall."""
     return store.deprecate(memory_id, reason)
+
+
+# -- resources: read-only views of the definitions --------------------------
+# Tools execute; resources document. An agent browsing resources can read
+# the governed definitions without calling a tool — no query, no role logic,
+# no database access, just the contract text.
+
+@mcp.resource(
+    "semantic://metrics",
+    description=(
+        "The governed metric definitions — the full text of "
+        "semantic/metrics.yaml, the single source of truth for what every "
+        "metric means. Read-only; compute through the query_metric tool."
+    ),
+)
+def metrics_definitions() -> str:
+    """The whole definitions file, verbatim. Definitions are versioned in
+    git; this resource is the same text agents would otherwise reconstruct
+    by calling list_metrics."""
+    return DEFAULT_DEFS.read_text(encoding="utf-8")
+
+
+@mcp.resource(
+    "semantic://metrics/{name}",
+    description=(
+        "One metric's governed definition block (title, formula fields, "
+        "unit, grain, dimensions, access, owner), rendered from the loaded "
+        "definitions. Unknown names return error text."
+    ),
+)
+def metric_definition(name: str) -> str:
+    """The YAML block for a single metric. Unknown names return error text
+    rather than raising — browse safely, then call explain_metric for the
+    full lineage."""
+    if name not in layer.metrics:
+        known = ", ".join(sorted(layer.metrics))
+        return f"No governed metric named {name!r}. Known metrics: {known}."
+    return yaml.safe_dump({name: layer.metrics[name]}, sort_keys=False,
+                          allow_unicode=True)
 
 
 if __name__ == "__main__":

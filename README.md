@@ -47,6 +47,15 @@ src/memory.py             ← provenance-labeled write-back (se10)
 | `confirm_memory` | Human gate — promotes to `user-confirmed` / `authoritative`, timestamps the disposition |
 | `deprecate_memory` | Retire with a reason; the audit trail keeps the record |
 
+## Resources
+
+Read-only views of the definitions — browse without calling a tool.
+
+| Resource | Contract |
+|----------|----------|
+| `semantic://metrics` | Full text of `semantic/metrics.yaml`, the governed definitions |
+| `semantic://metrics/{name}` | One metric's definition block; unknown names return error text |
+
 ## Provenance as disposition (the V&V translation)
 
 | Label | Who establishes it | QMS analogue |
