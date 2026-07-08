@@ -113,3 +113,62 @@ def test_generator_is_deterministic(tmp_path):
         ra = ca.execute("SELECT * FROM test_runs ORDER BY id LIMIT 20").fetchall()
         rb = cb.execute("SELECT * FROM test_runs ORDER BY id LIMIT 20").fetchall()
     assert ra == rb
+
+
+def test_temporal_shaping_is_seed_deterministic(tmp_path):
+    """The two temporal effects must reproduce bit-for-bit for (seed, scale)."""
+    from generate_dataset import generate
+
+    a = generate(tmp_path / "a.db", seed=42, scale=1.0)
+    b = generate(tmp_path / "b.db", seed=42, scale=1.0)
+    assert a == b
+    with sqlite3.connect(tmp_path / "a.db") as ca, sqlite3.connect(tmp_path / "b.db") as cb:
+        ra = ca.execute("SELECT * FROM test_runs ORDER BY id").fetchall()
+        rb = cb.execute("SELECT * FROM test_runs ORDER BY id").fetchall()
+    assert ra == rb
+
+
+def test_summer_esc_failure_rate_exceeds_winter(tmp_path):
+    """Seasonal effect: pooled Jun–Aug ESC failure rate > pooled Dec–Feb."""
+    from generate_dataset import generate
+    from semantic_layer import SemanticLayer
+
+    db = tmp_path / "lab.db"
+    generate(db, seed=42, scale=1.0)
+    layer = SemanticLayer(db)
+    rows = layer.query_metric("esc_failure_rate", dimensions=["month"])["rows"]
+
+    summer_months = {"06", "07", "08"}
+    winter_months = {"12", "01", "02"}
+
+    def pooled(mm):
+        fails = sum(r["value"] * r["n"] for r in rows if r["month"][5:7] in mm)
+        n = sum(r["n"] for r in rows if r["month"][5:7] in mm)
+        return fails / n if n else 0.0
+
+    assert pooled(summer_months) > pooled(winter_months)
+
+
+def test_sup003_esc_rate_improves_over_time(tmp_path):
+    """Improvement trend: SUP-003's last-6-month ESC failure rate < first 6."""
+    from generate_dataset import generate
+    from semantic_layer import SemanticLayer
+
+    db = tmp_path / "lab.db"
+    generate(db, seed=42, scale=1.0)
+    layer = SemanticLayer(db)
+    rows = layer.query_metric(
+        "esc_failure_rate",
+        dimensions=["month"],
+        filters={"supplier": "SUP-003"},
+        role="engineering",
+    )["rows"]
+
+    def pooled(early):
+        fails = sum(r["value"] * r["n"] for r in rows if early(r["month"]))
+        n = sum(r["n"] for r in rows if early(r["month"]))
+        return fails / n if n else 0.0
+
+    first_6 = lambda m: m <= "2025-06"
+    last_6 = lambda m: m >= "2026-01"
+    assert pooled(last_6) < pooled(first_6)

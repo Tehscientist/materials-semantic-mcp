@@ -5,6 +5,12 @@ like a real polymer test lab: some suppliers run worse on ESC, some polymer
 families take wet-patch exposure badly, and paperwork compliance is high
 but not perfect. No real supplier, material, or A-dec data appears here.
 
+Two temporal effects make month-grouped metrics move believably rather
+than look like noise: (1) a seasonal bump — ESC failure probability rises
+modestly in summer (Jun–Aug), a heat/humidity story; (2) an improvement
+trend — the problem supplier SUP-003 gets gradually better over the
+18-month window, its esc_fail_boost decaying linearly to ~half by the end.
+
 Usage:
     python src/generate_dataset.py --db data/lab.db [--seed 42] [--scale 1.0]
 """
@@ -72,6 +78,14 @@ WET_PATCH_BASE = {"PC": 1.2, "ABS": 2.1, "PC/ABS": 1.6, "PP": 0.6, "POM": 0.9, "
 # ESC susceptibility by family (base failure prob)
 ESC_BASE = {"PC": 0.18, "ABS": 0.12, "PC/ABS": 0.15, "PP": 0.05, "POM": 0.08, "PMMA": 0.22}
 
+# Temporal shaping knobs.
+# The 18-month window spans calendar month offsets 0..17 measured from 2025-01.
+FINAL_MONTH_INDEX = 17
+PROBLEM_SUPPLIER_INDEX = 2  # 0-based index into SUPPLIER_PROFILES → SUP-003
+# Seasonal effect: ESC failure probability rises modestly in summer (Jun–Aug).
+SUMMER_MONTHS = (6, 7, 8)
+SUMMER_ESC_BOOST = 0.10
+
 
 def generate(db_path: Path, seed: int = 42, scale: float = 1.0) -> dict:
     rng = random.Random(seed)
@@ -126,7 +140,15 @@ def generate(db_path: Path, seed: int = 42, scale: float = 1.0) -> dict:
             ttc = None
             severity = None
             if test_type == "ESC":
-                fail_p = min(0.95, ESC_BASE[family] + supplier_profile[0])
+                esc_boost = supplier_profile[0]
+                if (mat[3] - 1) == PROBLEM_SUPPLIER_INDEX:
+                    # SUP-003 improves over the 18-month window: boost decays
+                    # linearly to ~half by the final month.
+                    run_month = (started.year - 2025) * 12 + (started.month - 1)
+                    esc_boost *= 1 - 0.5 * (min(run_month, FINAL_MONTH_INDEX) / FINAL_MONTH_INDEX)
+                # Seasonal effect: ESC failures rise modestly in summer.
+                seasonal = SUMMER_ESC_BOOST if started.month in SUMMER_MONTHS else 0.0
+                fail_p = min(0.95, ESC_BASE[family] + esc_boost + seasonal)
                 passed = 0 if rng.random() < fail_p else 1
                 if not passed:
                     ttc = round(rng.lognormvariate(3.2, 0.6), 1)  # ~25h median
