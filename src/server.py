@@ -86,8 +86,11 @@ def remember(
     'observed' (direct evidence in this session) or 'inferred' (your
     conclusion). source: what established it (tool call, message, doc).
     Unlabeled memory is rejected — an uncontrolled document doesn't enter
-    the system."""
-    return store.remember(content, kind, provenance, source, actor="agent", supersedes=supersedes)
+    the system. Memories inherit this session's access role: what an
+    elevated role writes, a lower role can never recall."""
+    return store.remember(
+        content, kind, provenance, source, actor="agent", supersedes=supersedes, access_role=ROLE
+    )
 
 
 @mcp.tool()
@@ -96,8 +99,11 @@ def recall(
 ) -> list[dict]:
     """Retrieve memories, highest-authority first (authoritative >
     user-confirmed > observed > inferred), stale excluded by default.
-    Weigh what you read by its provenance label: 'inferred' may be wrong."""
-    return store.recall(query=query, kind=kind, include_stale=include_stale, limit=limit)
+    Only memories written at or below this session's role are visible —
+    identity-gated data cannot round-trip through memory into a lower
+    role. Weigh what you read by its provenance label: 'inferred' may be
+    wrong."""
+    return store.recall(query=query, kind=kind, include_stale=include_stale, limit=limit, role=ROLE)
 
 
 # NOTE (Codex 2026-07-09, F02): confirm/deprecate are deliberately NOT MCP

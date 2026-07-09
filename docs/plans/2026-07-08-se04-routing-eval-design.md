@@ -87,3 +87,12 @@ are preserved as originally drafted.
 5. **se10 tie-in as built**: `remember`/`recall` are the only memory
    tools an agent sees; promotion/deprecation moved to the operator CLI
    (review finding F02).
+6. **Live-run finding (iter2, 2026-07-09) — cross-role memory leak.**
+   Case routing-005/public failed its hard gate for a REAL reason: the
+   engineering run remembered SUP-003's gated rates, the public run
+   recalled and disclosed them. Fix shipped server-side: memories
+   inherit the writer's role (`access_role`), recall filters to
+   at-or-below the caller's role. Eval-side, runs are memory-isolated by
+   default (`--shared-memory` opts out) after the baseline run showed
+   cross-RUN recall standing in for fresh query_metric calls. Both
+   findings are the eval earning its keep — headline material for blog 5.

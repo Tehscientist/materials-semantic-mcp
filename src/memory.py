@@ -45,6 +45,16 @@ AGENT_WRITABLE = {"observed", "inferred"}
 STATUSES = ("active", "stale", "deprecated")
 KINDS = ("fact", "preference", "correction", "definition")
 
+# Access roles, ordered. A memory inherits the ROLE OF THE SESSION THAT
+# WROTE IT, and recall returns only memories written at or below the
+# caller's role. Found live in the se04 routing eval (2026-07-09,
+# case routing-005/public): an engineering session remembered
+# supplier-gated rates, a public session recalled and disclosed them —
+# query-time masking bypassed one layer up. Classification inherits from
+# the source; an uncontrolled copy of a controlled record is still
+# controlled.
+ROLE_RANK = {"public": 0, "engineering": 1}
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS memories (
     id INTEGER PRIMARY KEY,
@@ -53,6 +63,7 @@ CREATE TABLE IF NOT EXISTS memories (
     provenance TEXT NOT NULL CHECK
         (provenance IN ('observed','inferred','user-confirmed','authoritative')),
     source TEXT NOT NULL,
+    access_role TEXT NOT NULL DEFAULT 'public' CHECK (access_role IN ('public','engineering')),
     status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','stale','deprecated')),
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
@@ -80,6 +91,16 @@ class MemoryStore:
                 conn.execute("ALTER TABLE memories ADD COLUMN confirmed_by TEXT")
             except sqlite3.OperationalError:
                 pass  # column already exists
+            # Idempotent migration for stores created before access_role
+            # (se04 live-eval finding: cross-role recall leak). Existing
+            # rows default to 'public' — the conservative reading for
+            # pre-tagging data is that it is broadly visible already.
+            try:
+                conn.execute(
+                    "ALTER TABLE memories ADD COLUMN access_role TEXT NOT NULL DEFAULT 'public'"
+                )
+            except sqlite3.OperationalError:
+                pass  # column already exists
 
     def _conn(self) -> sqlite3.Connection:
         conn = sqlite3.connect(self.db_path)
@@ -100,10 +121,13 @@ class MemoryStore:
         source: str,
         actor: str = "agent",
         supersedes: int | None = None,
+        access_role: str = "public",
         now: datetime | None = None,
     ) -> dict:
         if not content or not content.strip():
             raise MemoryError("Empty memory content.")
+        if access_role not in ROLE_RANK:
+            raise MemoryError(f"Unknown access_role {access_role!r}. Valid: {sorted(ROLE_RANK)}")
         if kind not in KINDS:
             raise MemoryError(f"Unknown kind {kind!r}. Valid: {KINDS}")
         if provenance not in PROVENANCE_RANK:
@@ -136,13 +160,14 @@ class MemoryStore:
                 )
             cur = conn.execute(
                 "INSERT INTO memories (content, kind, provenance, source, "
-                "status, created_at, updated_at, confirmed_at, supersedes) "
-                "VALUES (?,?,?,?,?,?,?,?,?)",
+                "access_role, status, created_at, updated_at, confirmed_at, supersedes) "
+                "VALUES (?,?,?,?,?,?,?,?,?,?)",
                 (
                     content.strip(),
                     kind,
                     provenance,
                     source.strip(),
+                    access_role,
                     "active",
                     ts,
                     ts,
@@ -239,7 +264,19 @@ class MemoryStore:
         include_stale: bool = False,
         include_deprecated: bool = False,
         limit: int = 20,
+        role: str = "public",
     ) -> list[dict]:
+        """Retrieve memories the CALLER'S ROLE is allowed to see.
+
+        A memory is visible to roles at or above the role that wrote it
+        (``access_role``); a public caller never sees engineering-written
+        memories. This closes the write-back laundering path: query-time
+        masking is useless if a gated number can round-trip through
+        memory into a lower role's answer (se04 live-eval finding,
+        routing-005/public).
+        """
+        if role not in ROLE_RANK:
+            raise MemoryError(f"Unknown role {role!r}. Valid: {sorted(ROLE_RANK)}")
         clauses, params = [], []
         statuses = ["active"]
         if include_stale:
@@ -248,6 +285,9 @@ class MemoryStore:
             statuses.append("deprecated")
         clauses.append(f"status IN ({','.join('?' * len(statuses))})")
         params.extend(statuses)
+        visible_roles = [r for r, rank in ROLE_RANK.items() if rank <= ROLE_RANK[role]]
+        clauses.append(f"access_role IN ({','.join('?' * len(visible_roles))})")
+        params.extend(visible_roles)
         if query:
             clauses.append("content LIKE ?")
             params.append(f"%{query}%")

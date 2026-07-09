@@ -261,6 +261,17 @@ parameter to a boundary. That's the difference between documented
 intent and enforced control, which is exactly what a QMS auditor
 checks."
 
+**The sequel, found by the live eval hours later.** With the forged gate
+closed, the routing eval's hard gate caught a second memory boundary
+failure: an engineering session remembered supplier-gated rates (as
+instructed), and a public session recalled and disclosed them — the
+query-time mask bypassed one layer up. Fix: memories inherit the
+writer's role at write time; recall filters to at-or-below the caller's
+role. Interview version: "my eval caught my agent laundering gated data
+through its own memory — classification inherits from the source, so
+now the memory store enforces it. Two memory-boundary bugs, both caught
+by adversarial checks I built, both fixed at the enforcement layer."
+
 **Why — and this is the personal insight.** In a QMS, an unlabeled document
 that starts driving decisions is an uncontrolled document — a finding. Agent
 memory has the same failure mode: yesterday's model inference quietly becomes

@@ -72,6 +72,11 @@ Read-only views of the definitions — browse without calling a tool.
 Rules enforced at write time: agents may write `observed`/`inferred` only;
 promotion requires a human; unlabeled writes are rejected; confirmed
 memories never age out silently — humans deprecate them with a reason.
+Memories also inherit the ACCESS ROLE of the session that wrote them, and
+recall filters to at-or-below the caller's role — found live when a public
+session recalled supplier-gated rates an engineering session had
+remembered (se04 routing eval, 2026-07-09). Query-time masking means
+nothing if gated data can round-trip through memory.
 
 **Where the human gate actually lives.** Promotion (`confirm`) and
 deprecation are NOT MCP tools — an agent-callable tool that stamps
@@ -91,7 +96,7 @@ python src/memory_admin.py --memory-db data/memory.db deprecate 12 --reason "sup
 ```bash
 uv sync                                                 # or: pip install -e . --group dev
 python src/generate_dataset.py --db data/lab.db        # synthetic, seeded
-python -m pytest tests/ -q                              # 55 tests (CI runs these on every push)
+python -m pytest tests/ -q                              # 58 tests (CI runs these on every push)
 MCP_ROLE=engineering python src/server.py --db data/lab.db
 ```
 

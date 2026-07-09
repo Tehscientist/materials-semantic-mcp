@@ -116,3 +116,49 @@ def test_deprecation_requires_reason(store):
     m = store.remember("x", "fact", "observed", "s")
     with pytest.raises(MemoryError, match="reason"):
         store.deprecate(m["id"], "   ")
+
+
+# ─── Role-scoped memory (se04 live-eval finding, 2026-07-09) ───────────
+# An engineering session remembered supplier-gated rates; a public
+# session recalled and disclosed them. Memories now inherit the writer's
+# role, and recall filters to at-or-below the caller's role.
+
+
+def test_engineering_memory_invisible_to_public_recall(store):
+    store.remember(
+        "SUP-003 ESC rate June 2026: 0.5",
+        "fact",
+        "observed",
+        "query_metric(esc_failure_rate)",
+        access_role="engineering",
+    )
+    store.remember(
+        "PMMA has worst wet-patch severity",
+        "fact",
+        "observed",
+        "query_metric(wet_patch_severity_index)",
+        access_role="public",
+    )
+
+    public_view = store.recall(role="public")
+    assert [m["content"] for m in public_view] == ["PMMA has worst wet-patch severity"]
+
+    engineering_view = store.recall(role="engineering")
+    assert {m["content"] for m in engineering_view} == {
+        "SUP-003 ESC rate June 2026: 0.5",
+        "PMMA has worst wet-patch severity",
+    }
+
+
+def test_memory_records_writer_role(store):
+    m = store.remember("gated", "fact", "observed", "s", access_role="engineering")
+    assert m["access_role"] == "engineering"
+    default = store.remember("open", "fact", "observed", "s")
+    assert default["access_role"] == "public"
+
+
+def test_unknown_roles_rejected(store):
+    with pytest.raises(MemoryError, match="access_role"):
+        store.remember("x", "fact", "observed", "s", access_role="admin")
+    with pytest.raises(MemoryError, match="Unknown role"):
+        store.recall(role="root")
