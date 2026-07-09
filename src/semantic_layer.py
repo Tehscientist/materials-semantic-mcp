@@ -7,13 +7,27 @@ semantic/metrics.yaml are the single source of truth — this module is just
 their interpreter.
 
 Access control: dimensions carry an access level. A caller with role
-"public" asking for a gated dimension (supplier) gets masked values, not an
-error — the shape of the answer without the identity. Role "engineering"
-sees real values.
+"public" asking for a gated dimension (supplier) gets the AGGREGATE with
+that dimension withheld — reported in ``masked_dimensions`` — never
+per-group rows. (Per-group 'MASKED' rows leak the group count, the
+per-group values, and the hidden sort order; masking labels is not access
+control. Codex adversarial review 2026-07-09, F03.) Role "engineering"
+sees real values. Filters on gated dimensions are rejected outright for
+insufficient roles — you cannot probe what you cannot see.
+
+Definition trust boundary: metric formula fragments and dimension
+expressions in metrics.yaml ARE SQL, by design — reviewed configuration,
+versioned in git. Defense in depth (F09): every fragment is validated at
+load time against a conservative token whitelist (known columns, a short
+function list, literals, comparison/boolean operators). A definitions file
+that smuggles a subquery, PRAGMA, or unknown identifier fails to LOAD,
+loudly, before any query runs. User-supplied filter VALUES are always
+bound parameters, never interpolated.
 """
 
 from __future__ import annotations
 
+import re
 import sqlite3
 from pathlib import Path
 
@@ -43,9 +57,121 @@ JOINS = {
 
 VALID_ROLES = ("public", "engineering")
 
+# ─── Definition validation (F09) ─────────────────────────────────────────
+# The columns a definition fragment may reference, qualified or bare.
+ALLOWED_COLUMNS = {
+    "test_runs.id",
+    "test_runs.batch_id",
+    "test_runs.test_type",
+    "test_runs.started_date",
+    "test_runs.passed",
+    "test_runs.first_pass",
+    "test_runs.time_to_crack_hours",
+    "test_runs.severity",
+    "test_runs.operator",
+    "batches.id",
+    "batches.material_id",
+    "batches.received_date",
+    "batches.lot_size",
+    "batches.coa_received",
+    "batches.accepted",
+    "materials.id",
+    "materials.name",
+    "materials.polymer_family",
+    "materials.supplier_id",
+    "suppliers.id",
+    "suppliers.name",
+    "suppliers.region",
+    "suppliers.qualified",
+}
+_BARE_COLUMNS = {c.split(".", 1)[1] for c in ALLOWED_COLUMNS}
+_SQL_KEYWORDS = {
+    "and",
+    "or",
+    "not",
+    "is",
+    "null",
+    "in",
+    "like",
+    "case",
+    "when",
+    "then",
+    "else",
+    "end",
+    "as",
+    "real",
+    "integer",
+}
+_SQL_FUNCTIONS = {
+    "strftime",
+    "coalesce",
+    "nullif",
+    "cast",
+    "avg",
+    "sum",
+    "count",
+    "min",
+    "max",
+    "round",
+    "abs",
+}
+_FRAGMENT_TOKEN_RE = re.compile(
+    r"""\s+
+      | '(?:[^']|'')*'                                   # string literal
+      | \d+(?:\.\d+)?                                    # number
+      | [A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)?  # identifier
+      | \{date_col\}                                     # month-dimension placeholder
+      | [=<>!]=? | <> | [(),*+/-]
+    """,
+    re.VERBOSE,
+)
+_IDENTIFIER_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)?$")
+
 
 class SemanticError(ValueError):
     """A request that violates the governed surface."""
+
+
+class DefinitionError(ValueError):
+    """A definitions file that violates the fragment whitelist (F09).
+
+    Raised at LOAD time, not query time: a bad definition should stop the
+    server from starting, not surface as a per-query surprise.
+    """
+
+
+def validate_fragment(fragment: str, *, context: str) -> None:
+    """Whitelist-validate one SQL fragment from the definitions file.
+
+    Permits: known columns (bare or table-qualified), a short function
+    list, string/number literals, comparison + boolean operators, and the
+    ``{date_col}`` placeholder. Rejects everything else — semicolons,
+    comments, quoted identifiers, subqueries (``select`` is not an allowed
+    identifier), PRAGMA, and any column not in the schema.
+    """
+    if ";" in fragment or "--" in fragment or "/*" in fragment:
+        raise DefinitionError(f"{context}: statement separators/comments not allowed")
+    pos = 0
+    while pos < len(fragment):
+        match = _FRAGMENT_TOKEN_RE.match(fragment, pos)
+        if match is None:
+            raise DefinitionError(
+                f"{context}: unexpected character {fragment[pos]!r} at offset {pos}"
+            )
+        token = match.group(0)
+        if _IDENTIFIER_RE.match(token):
+            lowered = token.lower()
+            allowed = (
+                lowered in _SQL_KEYWORDS
+                or lowered in _SQL_FUNCTIONS
+                or lowered in ALLOWED_COLUMNS
+                or lowered in _BARE_COLUMNS
+            )
+            if not allowed:
+                raise DefinitionError(
+                    f"{context}: identifier {token!r} is not a known column, function, or keyword"
+                )
+        pos = match.end()
 
 
 class SemanticLayer:
@@ -55,6 +181,20 @@ class SemanticLayer:
         self.version = raw["version"]
         self.metrics = raw["metrics"]
         self.dimensions = raw["dimensions"]
+        self._validate_definitions()
+
+    def _validate_definitions(self) -> None:
+        """F09: whitelist-check every SQL fragment at load time."""
+        for name, m in self.metrics.items():
+            validate_fragment(m["numerator"], context=f"metric {name!r} numerator")
+            if m.get("denominator"):
+                validate_fragment(m["denominator"], context=f"metric {name!r} denominator")
+            if m.get("where"):
+                validate_fragment(m["where"], context=f"metric {name!r} where")
+            if m["table"] not in JOINS:
+                raise DefinitionError(f"metric {name!r}: unknown table {m['table']!r}")
+        for dim, spec in self.dimensions.items():
+            validate_fragment(spec["expr"], context=f"dimension {dim!r} expr")
 
     # -- read side of the semantic surface ---------------------------------
 
@@ -118,15 +258,18 @@ class SemanticLayer:
 
         select_dims, group_exprs, masked = [], [], []
         for d in dimensions:
-            expr = self._dim_expr(d, m["table"])
+            expr = self._dim_expr(d, m["table"])  # validates availability first
             if self._gated(d, role):
-                select_dims.append(f"'MASKED' AS {self._safe_alias(d)}")
+                # F03: gated dimensions are AGGREGATED AWAY for
+                # insufficient roles — no per-group rows at all. Per-group
+                # 'MASKED' rows leaked the group count, each group's value,
+                # and the hidden ORDER BY. The caller learns the dimension
+                # was withheld via masked_dimensions and receives the
+                # aggregate as if it had not been requested.
                 masked.append(d)
-                # still group by the real expr so aggregates stay correct
-                group_exprs.append(expr)
-            else:
-                select_dims.append(f"{expr} AS {self._safe_alias(d)}")
-                group_exprs.append(expr)
+                continue
+            select_dims.append(f"{expr} AS {self._safe_alias(d)}")
+            group_exprs.append(expr)
 
         agg = self._agg_expr(m)
         select = ", ".join([*select_dims, f"{agg} AS value", "COUNT(*) AS n"])
@@ -171,9 +314,7 @@ class SemanticLayer:
 
     def _metric(self, name: str) -> dict:
         if name not in self.metrics:
-            raise SemanticError(
-                f"Unknown metric: {name!r}. Known: {sorted(self.metrics)}"
-            )
+            raise SemanticError(f"Unknown metric: {name!r}. Known: {sorted(self.metrics)}")
         return self.metrics[name]
 
     def _agg_expr(self, m: dict) -> str:

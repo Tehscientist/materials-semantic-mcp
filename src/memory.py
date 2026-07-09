@@ -57,6 +57,7 @@ CREATE TABLE IF NOT EXISTS memories (
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
     confirmed_at TEXT,
+    confirmed_by TEXT,
     deprecated_reason TEXT,
     supersedes INTEGER REFERENCES memories(id)
 );
@@ -73,6 +74,12 @@ class MemoryStore:
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         with self._conn() as conn:
             conn.executescript(SCHEMA)
+            # Idempotent migration for stores created before confirmed_by
+            # (Codex 2026-07-09 F02: promotions must record WHO confirmed).
+            try:
+                conn.execute("ALTER TABLE memories ADD COLUMN confirmed_by TEXT")
+            except sqlite3.OperationalError:
+                pass  # column already exists
 
     def _conn(self) -> sqlite3.Connection:
         conn = sqlite3.connect(self.db_path)
@@ -125,28 +132,51 @@ class MemoryStore:
                 conn.execute(
                     "UPDATE memories SET status='deprecated', "
                     "deprecated_reason=?, updated_at=? WHERE id=?",
-                    (f"superseded by new memory", ts, supersedes),
+                    ("superseded by new memory", ts, supersedes),
                 )
             cur = conn.execute(
                 "INSERT INTO memories (content, kind, provenance, source, "
                 "status, created_at, updated_at, confirmed_at, supersedes) "
                 "VALUES (?,?,?,?,?,?,?,?,?)",
                 (
-                    content.strip(), kind, provenance, source.strip(), "active",
-                    ts, ts,
+                    content.strip(),
+                    kind,
+                    provenance,
+                    source.strip(),
+                    "active",
+                    ts,
+                    ts,
                     ts if provenance in ("user-confirmed", "authoritative") else None,
                     supersedes,
                 ),
             )
             return self._get(conn, cur.lastrowid)
 
-    def confirm(self, memory_id: int, actor: str, level: str = "user-confirmed",
-                now: datetime | None = None) -> dict:
-        """Promote a memory's provenance. Human-only."""
+    def confirm(
+        self,
+        memory_id: int,
+        actor: str,
+        level: str = "user-confirmed",
+        confirmed_by: str | None = None,
+        now: datetime | None = None,
+    ) -> dict:
+        """Promote a memory's provenance. Human-only.
+
+        ``confirmed_by`` names the human (audit trail): promotions without
+        an identity are rejected — a signature line is part of the record,
+        same as any disposition in a QMS. The enforcement BOUNDARY for
+        "human-only" is that this method is reachable only from the admin
+        CLI (``memory_admin.py``), never from the agent-facing MCP server
+        (Codex 2026-07-09 F02).
+        """
         if actor != "human":
             raise MemoryError("Only a human can confirm/promote a memory.")
+        if not confirmed_by or not confirmed_by.strip():
+            raise MemoryError("Confirmation requires confirmed_by (who signed off).")
         if level not in ("user-confirmed", "authoritative"):
-            raise MemoryError(f"Confirm level must be user-confirmed or authoritative, got {level!r}.")
+            raise MemoryError(
+                f"Confirm level must be user-confirmed or authoritative, got {level!r}."
+            )
         ts = self._now(now)
         with self._conn() as conn:
             row = conn.execute("SELECT * FROM memories WHERE id=?", (memory_id,)).fetchone()
@@ -154,8 +184,8 @@ class MemoryStore:
                 raise MemoryError(f"Memory {memory_id} does not exist.")
             conn.execute(
                 "UPDATE memories SET provenance=?, status='active', "
-                "confirmed_at=?, updated_at=? WHERE id=?",
-                (level, ts, ts, memory_id),
+                "confirmed_at=?, confirmed_by=?, updated_at=? WHERE id=?",
+                (level, ts, confirmed_by.strip(), ts, memory_id),
             )
             return self._get(conn, memory_id)
 
@@ -225,12 +255,11 @@ class MemoryStore:
             clauses.append("kind = ?")
             params.append(kind)
 
-        rank = " ".join(
-            f"WHEN provenance='{p}' THEN {r}" for p, r in PROVENANCE_RANK.items()
-        )
+        rank = " ".join(f"WHEN provenance='{p}' THEN {r}" for p, r in PROVENANCE_RANK.items())
         sql = (
-            "SELECT * FROM memories WHERE " + " AND ".join(clauses) +
-            f" ORDER BY CASE {rank} END ASC, updated_at DESC LIMIT ?"
+            "SELECT * FROM memories WHERE "
+            + " AND ".join(clauses)
+            + f" ORDER BY CASE {rank} END ASC, updated_at DESC LIMIT ?"
         )
         params.append(max(1, min(int(limit), 100)))
         with self._conn() as conn:

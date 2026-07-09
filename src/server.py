@@ -43,7 +43,9 @@ mcp = FastMCP(
         "computed metrics — never tables or SQL. Every metric answer carries "
         "its definition and version. Memory writes REQUIRE a provenance "
         "label; you may write 'observed' (you saw it) or 'inferred' (you "
-        "concluded it). Only the human can confirm or make authoritative."
+        "concluded it). Promotion to user-confirmed/authoritative and "
+        "deprecation happen OUTSIDE this server, via the owner's admin CLI "
+        "— no tool here can raise a memory's authority."
     ),
 )
 
@@ -65,8 +67,9 @@ def explain_metric(name: str) -> dict:
 
 
 @mcp.tool()
-def query_metric(name: str, dimensions: list[str] | None = None,
-                 filters: dict[str, str] | None = None) -> dict:
+def query_metric(
+    name: str, dimensions: list[str] | None = None, filters: dict[str, str] | None = None
+) -> dict:
     """Compute a metric, optionally grouped by allowed dimensions and
     filtered on allowed dimension values. Disallowed dimensions are
     rejected; identity-gated dimensions (supplier) come back masked unless
@@ -75,47 +78,41 @@ def query_metric(name: str, dimensions: list[str] | None = None,
 
 
 @mcp.tool()
-def remember(content: str, kind: str, provenance: str, source: str,
-             supersedes: int | None = None) -> dict:
+def remember(
+    content: str, kind: str, provenance: str, source: str, supersedes: int | None = None
+) -> dict:
     """Persist something you learned, WITH provenance. kind: fact |
     preference | correction | definition. provenance you may write:
     'observed' (direct evidence in this session) or 'inferred' (your
     conclusion). source: what established it (tool call, message, doc).
     Unlabeled memory is rejected — an uncontrolled document doesn't enter
     the system."""
-    return store.remember(content, kind, provenance, source, actor="agent",
-                          supersedes=supersedes)
+    return store.remember(content, kind, provenance, source, actor="agent", supersedes=supersedes)
 
 
 @mcp.tool()
-def recall(query: str | None = None, kind: str | None = None,
-           include_stale: bool = False, limit: int = 20) -> list[dict]:
+def recall(
+    query: str | None = None, kind: str | None = None, include_stale: bool = False, limit: int = 20
+) -> list[dict]:
     """Retrieve memories, highest-authority first (authoritative >
     user-confirmed > observed > inferred), stale excluded by default.
     Weigh what you read by its provenance label: 'inferred' may be wrong."""
-    return store.recall(query=query, kind=kind, include_stale=include_stale,
-                        limit=limit)
+    return store.recall(query=query, kind=kind, include_stale=include_stale, limit=limit)
 
 
-@mcp.tool()
-def confirm_memory(memory_id: int, level: str = "user-confirmed") -> dict:
-    """HUMAN GATE — only call this when the human has explicitly confirmed
-    the memory in this conversation. Promotes provenance to user-confirmed
-    or authoritative and records the confirmation time."""
-    return store.confirm(memory_id, actor="human", level=level)
-
-
-@mcp.tool()
-def deprecate_memory(memory_id: int, reason: str) -> dict:
-    """Retire a memory with a reason (audit trail). Deprecated memories
-    stay on file but never surface in default recall."""
-    return store.deprecate(memory_id, reason)
+# NOTE (Codex 2026-07-09, F02): confirm/deprecate are deliberately NOT MCP
+# tools. An MCP tool that stamps actor="human" is a forgeable human gate —
+# any connected agent could self-promote its own memories to authoritative.
+# Promotion and deprecation live in src/memory_admin.py (operator CLI, runs
+# as the human, records confirmed_by). The agent-facing surface is
+# exactly: list_metrics, explain_metric, query_metric, remember, recall.
 
 
 # -- resources: read-only views of the definitions --------------------------
 # Tools execute; resources document. An agent browsing resources can read
 # the governed definitions without calling a tool — no query, no role logic,
 # no database access, just the contract text.
+
 
 @mcp.resource(
     "semantic://metrics",
@@ -147,8 +144,7 @@ def metric_definition(name: str) -> str:
     if name not in layer.metrics:
         known = ", ".join(sorted(layer.metrics))
         return f"No governed metric named {name!r}. Known metrics: {known}."
-    return yaml.safe_dump({name: layer.metrics[name]}, sort_keys=False,
-                          allow_unicode=True)
+    return yaml.safe_dump({name: layer.metrics[name]}, sort_keys=False, allow_unicode=True)
 
 
 if __name__ == "__main__":

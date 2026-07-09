@@ -64,18 +64,32 @@ def test_unknown_metric_rejected(layer):
         layer.query_metric("profit_margin")
 
 
-def test_supplier_masked_for_public_role(layer):
+def test_gated_dimension_aggregated_away_for_public_role(layer):
+    """F03: no per-group rows for gated dims — a 'MASKED' row per hidden
+    supplier leaks the group count, per-group values, and hidden ordering.
+    Public callers get the aggregate with the dimension withheld."""
     out = layer.query_metric("esc_failure_rate", dimensions=["supplier"], role="public")
     assert out["masked_dimensions"] == ["supplier"]
-    assert {r["supplier"] for r in out["rows"]} == {"MASKED"}
-    # aggregates still split per real supplier under the mask
-    assert len(out["rows"]) > 1
+    assert len(out["rows"]) == 1
+    assert "supplier" not in out["rows"][0]
+    # identical to simply not asking for the dimension
+    ungrouped = layer.query_metric("esc_failure_rate", role="public")
+    assert out["rows"][0]["value"] == ungrouped["rows"][0]["value"]
+    assert out["rows"][0]["n"] == ungrouped["rows"][0]["n"]
+
+
+def test_public_mixed_grouping_keeps_only_ungated_dims(layer):
+    """Grouping by [supplier, month] as public yields month rows only —
+    no supplier key anywhere, no supplier-driven ordering."""
+    out = layer.query_metric("esc_failure_rate", dimensions=["supplier", "month"], role="public")
+    assert out["masked_dimensions"] == ["supplier"]
+    assert all("supplier" not in r for r in out["rows"])
+    months = [r["month"] for r in out["rows"]]
+    assert months == sorted(months)  # ordering driven by visible dims only
 
 
 def test_supplier_visible_for_engineering_role(layer):
-    out = layer.query_metric(
-        "esc_failure_rate", dimensions=["supplier"], role="engineering"
-    )
+    out = layer.query_metric("esc_failure_rate", dimensions=["supplier"], role="engineering")
     names = {r["supplier"] for r in out["rows"]}
     assert "MASKED" not in names
     assert any(n.startswith("SUP-") for n in names)
@@ -83,9 +97,7 @@ def test_supplier_visible_for_engineering_role(layer):
 
 def test_public_role_cannot_filter_on_gated_dimension(layer):
     with pytest.raises(SemanticError, match="requires role 'engineering'"):
-        layer.query_metric(
-            "esc_failure_rate", filters={"supplier": "SUP-003"}, role="public"
-        )
+        layer.query_metric("esc_failure_rate", filters={"supplier": "SUP-003"}, role="public")
 
 
 def test_filters_parameterized_no_injection(layer):
@@ -169,6 +181,10 @@ def test_sup003_esc_rate_improves_over_time(tmp_path):
         n = sum(r["n"] for r in rows if early(r["month"]))
         return fails / n if n else 0.0
 
-    first_6 = lambda m: m <= "2025-06"
-    last_6 = lambda m: m >= "2026-01"
+    def first_6(m):
+        return m <= "2025-06"
+
+    def last_6(m):
+        return m >= "2026-01"
+
     assert pooled(last_6) < pooled(first_6)

@@ -10,10 +10,18 @@ NOW = datetime(2026, 7, 7, 20, 0, tzinfo=timezone.utc)
 
 
 def test_agent_writes_observed_and_inferred(store):
-    m1 = store.remember("SUP-003 ESC failure rate is 2x fleet average",
-                        "fact", "observed", "query_metric esc_failure_rate")
-    m2 = store.remember("PMMA parts likely need pre-dry before ESC testing",
-                        "fact", "inferred", "reasoning over run notes")
+    m1 = store.remember(
+        "SUP-003 ESC failure rate is 2x fleet average",
+        "fact",
+        "observed",
+        "query_metric esc_failure_rate",
+    )
+    m2 = store.remember(
+        "PMMA parts likely need pre-dry before ESC testing",
+        "fact",
+        "inferred",
+        "reasoning over run notes",
+    )
     assert m1["provenance"] == "observed"
     assert m2["provenance"] == "inferred"
 
@@ -36,35 +44,43 @@ def test_memory_requires_source(store):
         store.remember("x", "fact", "observed", "  ")
 
 
-def test_human_confirmation_promotes_and_timestamps(store):
-    m = store.remember("wet_patch severity >2 is a fail", "definition",
-                       "inferred", "read from metrics.yaml")
+def test_human_confirmation_promotes_timestamps_and_signs(store):
+    m = store.remember(
+        "wet_patch severity >2 is a fail", "definition", "inferred", "read from metrics.yaml"
+    )
     assert m["confirmed_at"] is None
-    c = store.confirm(m["id"], actor="human", level="authoritative")
+    c = store.confirm(m["id"], actor="human", level="authoritative", confirmed_by="Iver Olsen")
     assert c["provenance"] == "authoritative"
     assert c["confirmed_at"] is not None
+    assert c["confirmed_by"] == "Iver Olsen"
 
 
 def test_agent_cannot_confirm(store):
     m = store.remember("x", "fact", "observed", "s")
     with pytest.raises(MemoryError, match="Only a human"):
-        store.confirm(m["id"], actor="agent")
+        store.confirm(m["id"], actor="agent", confirmed_by="agent")
+
+
+def test_confirmation_requires_identity(store):
+    """F02: a promotion without a signature is not a controlled disposition."""
+    m = store.remember("x", "fact", "observed", "s")
+    with pytest.raises(MemoryError, match="confirmed_by"):
+        store.confirm(m["id"], actor="human")
+    with pytest.raises(MemoryError, match="confirmed_by"):
+        store.confirm(m["id"], actor="human", confirmed_by="   ")
 
 
 def test_recall_orders_by_authority_then_recency(store):
     store.remember("inferred thing", "fact", "inferred", "s", now=NOW)
-    m2 = store.remember("observed thing", "fact", "observed", "s",
-                        now=NOW + timedelta(minutes=1))
-    m3 = store.remember("confirmed thing", "fact", "observed", "s",
-                        now=NOW + timedelta(minutes=2))
-    store.confirm(m3["id"], actor="human")
+    store.remember("observed thing", "fact", "observed", "s", now=NOW + timedelta(minutes=1))
+    m3 = store.remember("confirmed thing", "fact", "observed", "s", now=NOW + timedelta(minutes=2))
+    store.confirm(m3["id"], actor="human", confirmed_by="owner")
     got = [m["content"] for m in store.recall()]
     assert got == ["confirmed thing", "observed thing", "inferred thing"]
 
 
 def test_recall_excludes_stale_and_deprecated_by_default(store):
-    old = store.remember("old unconfirmed", "fact", "observed", "s",
-                         now=NOW - timedelta(days=45))
+    old = store.remember("old unconfirmed", "fact", "observed", "s", now=NOW - timedelta(days=45))
     dep = store.remember("wrong thing", "fact", "inferred", "s", now=NOW)
     store.deprecate(dep["id"], "was incorrect")
     swept = store.sweep_stale(max_age_days=30, now=NOW)
@@ -74,17 +90,17 @@ def test_recall_excludes_stale_and_deprecated_by_default(store):
 
 
 def test_sweep_never_stales_confirmed_memories(store):
-    m = store.remember("keep me", "fact", "observed", "s",
-                       now=NOW - timedelta(days=90))
-    store.confirm(m["id"], actor="human", now=NOW - timedelta(days=89))
+    m = store.remember("keep me", "fact", "observed", "s", now=NOW - timedelta(days=90))
+    store.confirm(m["id"], actor="human", confirmed_by="owner", now=NOW - timedelta(days=89))
     assert store.sweep_stale(max_age_days=30, now=NOW) == []
     assert store.recall()[0]["content"] == "keep me"
 
 
 def test_supersedes_deprecates_prior(store):
     m1 = store.remember("ESC dwell is 24h", "definition", "observed", "s")
-    m2 = store.remember("ESC dwell is 48h per updated SOP", "correction",
-                        "observed", "s", supersedes=m1["id"])
+    m2 = store.remember(
+        "ESC dwell is 48h per updated SOP", "correction", "observed", "s", supersedes=m1["id"]
+    )
     recalled = store.recall()
     assert [m["id"] for m in recalled] == [m2["id"]]
     everything = store.recall(include_deprecated=True)
