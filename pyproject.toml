@@ -1,0 +1,26 @@
+[project]
+name = "materials-semantic-mcp"
+version = "0.2.0"
+description = "Governed semantic layer + provenance-labeled agent memory, served over MCP. Agents get meaning, not access."
+readme = "README.md"
+requires-python = ">=3.12"
+license = { text = "MIT" }
+authors = [{ name = "Iver Olsen" }]
+
+dependencies = [
+    "mcp>=1.2",
+    "pyyaml>=6.0",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.0",
+    "ruff>=0.8",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

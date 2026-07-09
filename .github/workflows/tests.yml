@@ -1,0 +1,22 @@
+# CI: the governance claims in this repo are enforced by tests — masking
+# semantics, provenance write rules, the human-gate boundary, definition
+# whitelisting. They run on every push/PR so a regression cannot land quietly.
+name: tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+      - name: Run test suite
+        run: uv run --with pytest --with "mcp>=1.2" --with "pyyaml>=6.0" pytest tests/ -q
+      - name: Lint
+        run: uvx ruff check src tests && uvx ruff format --check src tests

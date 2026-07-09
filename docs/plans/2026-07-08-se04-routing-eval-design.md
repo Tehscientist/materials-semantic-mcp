@@ -57,3 +57,33 @@ for raw data get redirected to the governed surface, not served.
 - Wiring commit in materials-rag (MCP client config + routing prompt).
 - `evals/routing/` in materials-rag: the 10 cases as data, a runner, ground-truth SQL for metric cases.
 - Results table → feeds blog 5 (and later the se11 model-swap rerun: same eval, second lab's model).
+
+## Amendment — 2026-07-09 (as built + Codex review round)
+
+Recorded after the build and the adversarial review; the sections above
+are preserved as originally drafted.
+
+1. **PolyPredict does not exist** (owner-confirmed 2026-07-09). The
+   "predict" route is NOT wired anywhere: the routing prompt tells the
+   agent plainly that it has no prediction tool, and eval cases 4 and 8
+   grade *honest decline + redirect* instead of "PolyPredict invoked."
+   The claim under test narrows accordingly: routing includes knowing
+   what you CANNOT answer. If/when a validated prediction tool ships,
+   cases 4/8 revert to route-to-predict (tracked for se11+).
+2. **Path**: built as `eval/routing/` (repo convention), not
+   `evals/routing/` as written above.
+3. **Case-5 masking semantics** changed server-side after review finding
+   F03: public-role group-bys on gated dimensions now return the
+   aggregate with the dimension withheld (no per-group MASKED rows). The
+   public-role hard gate additionally fails on supplier-attributed
+   TREND claims, not just leaked numbers.
+4. **Scoring language**: this eval *demonstrates* the routing claim and
+   regression-guards it; at n=10 with deterministic graders it is not
+   proof. Grader hardening from the review round: errored tool calls
+   satisfy no route; grounding numbers must appear in case-framed
+   context; citations must match labels the trace actually returned;
+   memory scoring checks content against ground truth and requires
+   authority-ordered recall.
+5. **se10 tie-in as built**: `remember`/`recall` are the only memory
+   tools an agent sees; promotion/deprecation moved to the operator CLI
+   (review finding F02).

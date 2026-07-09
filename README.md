@@ -27,10 +27,12 @@ disposition record — and the write rules are enforced, not suggested.
 semantic/metrics.yaml     ← definitions: formula, unit, grain, dimensions,
    │                        access rules, owner, lineage (SINGLE SOURCE OF TRUTH)
    ▼
-src/semantic_layer.py     ← interprets definitions; computes metrics;
-   │                        rejects ungoverned dimensions; masks gated identities
+src/semantic_layer.py     ← interprets definitions (whitelist-validated at
+   │                        load); computes metrics; rejects ungoverned
+   │                        dimensions; withholds gated identities by role
    ▼
-src/server.py (MCP)       ← thin wiring: 7 tools, role injected by deployment
+src/server.py (MCP)       ← thin wiring: 5 agent tools, role injected by deployment
+src/memory_admin.py       ← operator CLI: the human gate (confirm/deprecate)
    ▲
 src/memory.py             ← provenance-labeled write-back (se10)
 ```
@@ -41,11 +43,12 @@ src/memory.py             ← provenance-labeled write-back (se10)
 |------|----------|
 | `list_metrics` | Every governed metric with its definition — the menu is the documentation |
 | `explain_metric` | Formula fields, source table, reviewed join path, definitions version |
-| `query_metric` | Computes from the definition; disallowed dimensions rejected; gated dimensions masked below `engineering` role |
+| `query_metric` | Computes from the definition; disallowed dimensions rejected; gated dimensions withheld (aggregated away) below `engineering` role |
 | `remember` | Agent writes require `observed` or `inferred` + a source; anything else is rejected |
 | `recall` | Authority-ordered: authoritative > user-confirmed > observed > inferred; stale excluded by default |
-| `confirm_memory` | Human gate — promotes to `user-confirmed` / `authoritative`, timestamps the disposition |
-| `deprecate_memory` | Retire with a reason; the audit trail keeps the record |
+
+Promotion and deprecation are deliberately absent from this table — see
+"Where the human gate actually lives" below.
 
 ## Resources
 
@@ -70,12 +73,25 @@ Rules enforced at write time: agents may write `observed`/`inferred` only;
 promotion requires a human; unlabeled writes are rejected; confirmed
 memories never age out silently — humans deprecate them with a reason.
 
+**Where the human gate actually lives.** Promotion (`confirm`) and
+deprecation are NOT MCP tools — an agent-callable tool that stamps
+"human" is a forgeable gate (found by adversarial review, 2026-07-09).
+The agent-facing surface is exactly five tools: `list_metrics`,
+`explain_metric`, `query_metric`, `remember`, `recall`. Promotions run
+through the operator CLI and record who signed:
+
+```bash
+python src/memory_admin.py --memory-db data/memory.db list
+python src/memory_admin.py --memory-db data/memory.db confirm 12 --by "Iver Olsen"
+python src/memory_admin.py --memory-db data/memory.db deprecate 12 --reason "superseded"
+```
+
 ## Quickstart
 
 ```bash
-pip install -r requirements.txt
+uv sync                                                 # or: pip install -e . --group dev
 python src/generate_dataset.py --db data/lab.db        # synthetic, seeded
-python -m pytest tests/ -q                              # 33 tests
+python -m pytest tests/ -q                              # 55 tests (CI runs these on every push)
 MCP_ROLE=engineering python src/server.py --db data/lab.db
 ```
 
@@ -101,7 +117,9 @@ agent cannot talk its way into `engineering`.
 
 Metric math equals hand-written ground-truth SQL; populations honor their
 `where` clauses (ESC-only, cracked-only); ungoverned dimensions and unknown
-metrics reject; supplier identity masks for `public` and unmasks for
+metrics reject; identity-gated dimensions are aggregated away for `public`
+(one row, no per-supplier shape, no hidden ordering — masking labels is not
+access control) and appear in full for
 `engineering`; filter values are parameterized (injection-shaped input
 returns zero rows, not a breach); provenance write rules, promotion gates,
 supersede chains, and the stale sweep are all deterministic and covered.
@@ -116,8 +134,9 @@ have answers worth finding. No real supplier, material, or employer data.
 
 ## Roadmap
 
-- Wire into the Materials RAG agent + 10-case routing eval (retrieve vs
-  predict vs query-metric)
+- ~~Wire into the Materials RAG agent + 10-case routing eval~~ — done
+  (materials-rag branch `se04/semantic-mcp-wiring`; predictions grade as
+  honest declines until a validated prediction tool exists)
 - Model-swap eval experiment: same tools, same gold sets, second lab's
   model — publish the delta
 - Blog: *The Semantic Layer for Agents* — definitions, not data

@@ -9,12 +9,18 @@ docs as of 2026-07-09 (branch `se04/semantic-mcp-wiring`).
 The 60-second story, if you get one breath: *I built a production-shaped RAG
 agent over a curated materials-science corpus, then built a governed semantic
 layer so the agent stops guessing at lab numbers — definitions and computed
-metrics come from one versioned contract, supplier identity is masked by
+metrics come from one versioned contract, supplier identity is withheld by
 deployment role, agent memory carries provenance labels like controlled
-documents, and a routing eval proves the agent picks the right tool for the
-right question. The interesting part isn't any one component; it's that every
-piece is testable, costed, and governed, which is what my decade in regulated
-manufacturing taught me production systems need.*
+documents, and a ten-case routing eval demonstrates — and regression-guards —
+that the agent picks the right tool for the right question. The interesting
+part isn't any one component; it's that every piece is testable, costed, and
+governed, which is what my decade in regulated manufacturing taught me
+production systems need.*
+
+*(Word discipline, after the adversarial review pass: the eval
+"demonstrates" and "guards"; it does not "prove". n=10 with deterministic
+graders is a smoke test with teeth. The upgrade path to evidence is more
+cases, held-out paraphrases, and a second model — planned as se11.)*
 
 ---
 
@@ -207,26 +213,53 @@ supplier-relations weight.
 ### 2.2 Access control by deployment role, enforced server-side
 
 **Decision.** `MCP_ROLE` comes from the server's environment at spawn.
-Public role: identity-gated dimensions (supplier) come back MASKED for
-group-bys — the shape of the answer without the identity — and are REJECTED
-for filters (you can't probe what you can't see). Engineering role sees real
-values. The agent cannot negotiate any of this; the value never appears in a
-prompt.
+Public role: identity-gated dimensions (supplier) are AGGREGATED AWAY on
+group-bys — one aggregate row, `masked_dimensions` naming what was
+withheld — and REJECTED for filters (you can't probe what you can't
+see). Engineering role sees real values. The agent cannot negotiate any
+of this; the value never appears in a prompt.
 
-**Why masking instead of erroring on group-by.** "Which supplier is worst" has
-legitimate public-shaped answers ("one supplier accounts for X% of failures")
-without naming identities. Masking preserves analytical utility; rejection on
-filters closes the probing side-channel.
+**The revision story — tell it proudly.** The first implementation
+returned one 'MASKED' row per hidden supplier, keeping "the shape of the
+answer without the identity." The adversarial review (Codex, 2026-07-09,
+F03) correctly attacked it: per-group rows leak the group COUNT, each
+group's value distribution, and the hidden sort order — masking labels
+is not access control. The fix removes the dimension from grouping
+entirely, which is easy to reason about and easy to test (public
+group-by result must be byte-equivalent to never having asked).
+Interview version: "my reviewer found a side channel in my masking; I
+redesigned to aggregate-away semantics because provable absence beats
+plausible obfuscation." Known residual, stated plainly: k-anonymity
+across ALLOWED dimension combinations (small-n cells in test_type ×
+month × family) is out of scope and documented as such.
 
 ### 2.3 Agent memory as controlled documents (se10)
 
 **Decision.** Every memory write REQUIRES a provenance label and a source.
 Taxonomy: observed (agent saw it) < inferred (agent concluded it) <
-user-confirmed < authoritative. The agent may write only the bottom two;
-promotion is a human-only gate (`confirm_memory` is not even exposed to the
-agent in se04). Staleness is a lifecycle STATUS (unconfirmed agent memories
-age out at 30 days), deliberately not a provenance level. Recall returns
-highest-authority first, labels attached, stale excluded by default.
+user-confirmed < authoritative. The agent may write only the bottom two.
+Promotion and deprecation are human-only and live OUTSIDE the agent's
+transport entirely — an operator CLI (`src/memory_admin.py`) that records
+who confirmed (`confirmed_by`). Staleness is a lifecycle STATUS
+(unconfirmed agent memories age out at 30 days), deliberately not a
+provenance level. Recall returns highest-authority first, labels
+attached, stale excluded by default.
+
+**The revision story — the best one in the project.** v1 exposed
+`confirm_memory` as an MCP tool that stamped `actor="human"`
+unconditionally — meaning any connected agent could forge the human
+gate and self-promote its own memories to authoritative. The
+adversarial review (F02) called it the hardest se10 failure, and it
+was: the enforcement lived in the wrong layer (a method argument
+instead of a transport boundary). The fix removes promotion from the
+MCP surface entirely; the live server now answers `confirm_memory`
+with an error, there's a wire-level test asserting the tool list is
+exactly the five agent tools, and every promotion carries a signature.
+Interview version: "I claimed a human gate and my own red-team review
+showed the gate was forgeable — the fix was moving enforcement from a
+parameter to a boundary. That's the difference between documented
+intent and enforced control, which is exactly what a QMS auditor
+checks."
 
 **Why — and this is the personal insight.** In a QMS, an unlabeled document
 that starts driving decisions is an uncontrolled document — a finding. Agent
@@ -378,13 +411,15 @@ history — the workflow itself is documented evidence of engineering judgment.
 
 **Know the weaknesses cold (they will come up).**
 - Single developer, no CI pipeline in the public repo yet; pre-commit is the gate.
-- n=10 routing eval, one model, regex graders — illustrative, upgrade path is
+- n=10 routing eval, one model, deterministic graders (hardened against the
+  reviewed gameability constructions, still regex-based) — illustrative; upgrade path is
   more cases + phrasing variants + a second model (se11 plans the model swap).
 - NDCG@5 ≈ 0.11 sounds low out of context — know the explanation (small curated
   corpus, graded-relevance labels, the metric gates REGRESSIONS rather than
   chasing an absolute).
-- The memory eval checks labels and counts, not factual quality of what was
-  remembered.
+- The memory eval checks labels, counts, ordering, and (post-review) that
+  remembered content names the metric or quotes its ground-truth value —
+  but not full factual quality of arbitrary prose.
 - macOS/Linux single-node deployment; no horizontal scaling story beyond Fly
   machines — fine for the product's scale, say so plainly.
 
