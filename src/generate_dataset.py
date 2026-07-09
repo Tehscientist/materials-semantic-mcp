@@ -65,9 +65,9 @@ OPERATORS = ["op-01", "op-02", "op-03", "op-04"]
 SUPPLIER_PROFILES = [
     (0.00, 0.02, 0.00),
     (0.02, 0.01, 0.01),
-    (0.15, 0.05, 0.05),   # the problem supplier
+    (0.15, 0.05, 0.05),  # the problem supplier
     (0.01, 0.02, 0.00),
-    (0.05, 0.10, 0.02),   # sloppy paperwork
+    (0.05, 0.10, 0.02),  # sloppy paperwork
     (0.00, 0.01, 0.00),
     (0.03, 0.03, 0.01),
     (0.08, 0.02, 0.03),
@@ -120,7 +120,9 @@ def generate(db_path: Path, seed: int = 42, scale: float = 1.0) -> dict:
         received = start + timedelta(days=rng.randint(0, 540))
         coa = 0 if rng.random() < (0.03 + supplier_profile[1]) else 1
         accepted = 0 if rng.random() < (0.04 + supplier_profile[2]) else 1
-        batches.append((i, mat[0], received.isoformat(), rng.choice([25, 50, 100, 250]), coa, accepted))
+        batches.append(
+            (i, mat[0], received.isoformat(), rng.choice([25, 50, 100, 250]), coa, accepted)
+        )
     conn.executemany("INSERT INTO batches VALUES (?,?,?,?,?,?)", batches)
 
     # Test runs — ~6 per accepted batch, mixed types
@@ -159,8 +161,19 @@ def generate(db_path: Path, seed: int = 42, scale: float = 1.0) -> dict:
                 passed = 0 if rng.random() < 0.07 else 1
             # first_pass: a pass that needed no retest; some passes are retests
             first_pass = passed if rng.random() > 0.12 else 0
-            runs.append((run_id, b[0], test_type, started.isoformat(), passed,
-                         first_pass, ttc, severity, rng.choice(OPERATORS)))
+            runs.append(
+                (
+                    run_id,
+                    b[0],
+                    test_type,
+                    started.isoformat(),
+                    passed,
+                    first_pass,
+                    ttc,
+                    severity,
+                    rng.choice(OPERATORS),
+                )
+            )
     conn.executemany("INSERT INTO test_runs VALUES (?,?,?,?,?,?,?,?,?)", runs)
 
     conn.commit()
