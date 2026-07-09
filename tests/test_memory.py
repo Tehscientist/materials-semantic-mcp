@@ -162,3 +162,32 @@ def test_unknown_roles_rejected(store):
         store.remember("x", "fact", "observed", "s", access_role="admin")
     with pytest.raises(MemoryError, match="Unknown role"):
         store.recall(role="root")
+
+
+def test_lower_role_cannot_supersede_higher_role_memory(store):
+    """Codex final-pass N02: superseding deprecates the prior record, so a
+    public write must not retire an engineering memory by guessed id."""
+    gated = store.remember(
+        "SUP-003 gated detail", "fact", "observed", "s", access_role="engineering"
+    )
+    with pytest.raises(MemoryError, match="cannot retire"):
+        store.remember(
+            "benign replacement",
+            "fact",
+            "observed",
+            "s",
+            supersedes=gated["id"],
+            access_role="public",
+        )
+    # untouched: still active and recallable at engineering
+    assert any(m["id"] == gated["id"] for m in store.recall(role="engineering"))
+    # equal-or-higher role may supersede
+    replacement = store.remember(
+        "updated gated detail",
+        "correction",
+        "observed",
+        "s",
+        supersedes=gated["id"],
+        access_role="engineering",
+    )
+    assert replacement["supersedes"] == gated["id"]

@@ -52,3 +52,35 @@ count pass (content matching).
 Post-fix: materials-semantic-mcp 55 tests; materials-rag 490 unit + 3
 integration (sandbox). Both suites green. Live routing eval still pending —
 its results table remains the last open deliverable for blog 5.
+
+---
+
+# Final pass — 2026-07-09 (same day)
+
+Prompt: `docs/prompts/2026-07-09-codex-final-pass-review.md`. Codex's
+session saw only this repo — the materials-rag branch audit (F01, F04,
+F07, F08, F10, F11, graders, aggregate) is WITHHELD pending a session
+with the local worktree mounted, not disputed.
+
+Closure confirmed on inspected material: F03, F05, F06, F09, F12, F13.
+F02 recast as N01. Bypass appendix highlights: the MCP surface and the
+aggregate-away masking survived named attacks; role-scoped recall held
+under `include_stale`/`include_deprecated` probing.
+
+## New findings + disposition
+
+| ID | Sev | Finding | Disposition (same-day fix round) |
+|---|---|---|---|
+| N01 | P1→documented threat model | CLI human gate is asserted identity (`--by agent` works), not enforced authorization | **Partially adopted with pushback on severity**: anything that can invoke the CLI can also open the SQLite file directly, so in-CLI credentials would be theater; the ENFORCED boundary is the agent transport (held under Codex's own bypass), and the OS user is the principal on a single-operator deployment. Trust boundary now stated explicitly in the CLI docstring; multi-user deployment is documented as the escalation trigger requiring a real authorization boundary. `--by` is audit metadata, not authentication — and now says so. |
+| N02 | P2 | Cross-role `supersedes` lets a public write retire an engineering memory (integrity) | **Fixed**: superseding requires writer role ≥ prior's role; test proves public cannot retire engineering and engineering still can. |
+| N03 | P2 | Operator `list` omits `access_role` | **Fixed** + CLI regression test. |
+| N04 | P3 | Migrations swallow every OperationalError | **Fixed**: only duplicate-column is expected; anything else re-raises. Test uses a conflicting view to force a real failure. |
+| N05 | P3 | Invalid `MCP_ROLE` fails at tool-use, not startup | **Fixed**: SystemExit at server startup. |
+
+Also adopted: the n=3 claim-scope wording ("regression signal, not a
+benchmark; 3/3 ⇒ ~29% two-sided 95% binomial lower bound") is baked
+into the aggregate renderer itself, and the citation-parser comma bug is
+now a tracked v1.6 item in materials-rag (Codex's stated condition for
+branch-scope discipline being sound).
+
+Tests after this round: 61 (this repo).

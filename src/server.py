@@ -33,6 +33,11 @@ parser.add_argument("--memory-db", type=Path, default=Path("data/memory.db"))
 args, _ = parser.parse_known_args()
 
 ROLE = os.environ.get("MCP_ROLE", "public")
+# Codex final-pass N05: an invalid role must stop the server at startup,
+# not surface as a per-tool-call surprise after deployment.
+if ROLE not in ("public", "engineering"):
+    msg = f"Invalid MCP_ROLE {ROLE!r}: expected 'public' or 'engineering'."
+    raise SystemExit(msg)
 layer = SemanticLayer(args.db)
 store = MemoryStore(args.memory_db)
 

@@ -72,6 +72,35 @@ def test_admin_cli_confirm_requires_by_flag(tmp_path):
         memory_admin.main(["--memory-db", str(tmp_path / "m.db"), "confirm", "1"])
 
 
+def test_admin_cli_list_shows_classification(tmp_path, capsys):
+    """Codex final-pass N03: the operator reviews controlled content and
+    must see each record's access_role while doing it."""
+    from memory import MemoryStore
+
+    store = MemoryStore(tmp_path / "memory.db")
+    store.remember("gated", "fact", "observed", "s", access_role="engineering")
+    rc = memory_admin.main(["--memory-db", str(tmp_path / "memory.db"), "list"])
+    assert rc == 0
+    out = json.loads(capsys.readouterr().out)
+    assert out[0]["access_role"] == "engineering"
+
+
+def test_migration_reraises_non_duplicate_errors(tmp_path):
+    """Codex final-pass N04: only duplicate-column is an expected
+    migration outcome; a real failure must not be swallowed."""
+    import sqlite3
+
+    from memory import MemoryStore
+
+    db = tmp_path / "memory.db"
+    # A conflicting non-table object named `memories` makes CREATE TABLE
+    # IF NOT EXISTS / ALTER fail with something other than dup-column.
+    with sqlite3.connect(db) as conn:
+        conn.execute("CREATE VIEW memories AS SELECT 1 AS id")
+    with pytest.raises(sqlite3.OperationalError):
+        MemoryStore(db)
+
+
 # ─── F09: definition fragments are whitelist-validated at load ─────────
 
 

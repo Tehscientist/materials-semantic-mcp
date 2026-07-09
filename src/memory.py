@@ -85,22 +85,23 @@ class MemoryStore:
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         with self._conn() as conn:
             conn.executescript(SCHEMA)
-            # Idempotent migration for stores created before confirmed_by
-            # (Codex 2026-07-09 F02: promotions must record WHO confirmed).
-            try:
-                conn.execute("ALTER TABLE memories ADD COLUMN confirmed_by TEXT")
-            except sqlite3.OperationalError:
-                pass  # column already exists
-            # Idempotent migration for stores created before access_role
-            # (se04 live-eval finding: cross-role recall leak). Existing
-            # rows default to 'public' — the conservative reading for
-            # pre-tagging data is that it is broadly visible already.
-            try:
-                conn.execute(
-                    "ALTER TABLE memories ADD COLUMN access_role TEXT NOT NULL DEFAULT 'public'"
-                )
-            except sqlite3.OperationalError:
-                pass  # column already exists
+            # Idempotent migrations for stores created before confirmed_by
+            # (F02) and access_role (se04 live-eval cross-role leak).
+            # Existing rows default access_role to 'public' — the
+            # conservative reading for pre-tagging data is that it is
+            # broadly visible already. Codex final-pass N04: only the
+            # duplicate-column error is expected; anything else re-raises
+            # rather than hiding a real migration failure until some
+            # later query trips over it.
+            for ddl in (
+                "ALTER TABLE memories ADD COLUMN confirmed_by TEXT",
+                "ALTER TABLE memories ADD COLUMN access_role TEXT NOT NULL DEFAULT 'public'",
+            ):
+                try:
+                    conn.execute(ddl)
+                except sqlite3.OperationalError as exc:
+                    if "duplicate column" not in str(exc).lower():
+                        raise
 
     def _conn(self) -> sqlite3.Connection:
         conn = sqlite3.connect(self.db_path)
@@ -149,10 +150,20 @@ class MemoryStore:
         with self._conn() as conn:
             if supersedes is not None:
                 prior = conn.execute(
-                    "SELECT id FROM memories WHERE id = ?", (supersedes,)
+                    "SELECT id, access_role FROM memories WHERE id = ?", (supersedes,)
                 ).fetchone()
                 if prior is None:
                     raise MemoryError(f"supersedes={supersedes} does not exist.")
+                # Codex final-pass N02: superseding deprecates the prior
+                # record, so a lower role must not be able to retire a
+                # higher role's memory by guessed id (integrity, not
+                # confidentiality). A writer may supersede only at or
+                # below its own role.
+                if ROLE_RANK[access_role] < ROLE_RANK[prior["access_role"]]:
+                    raise MemoryError(
+                        f"supersedes={supersedes} is {prior['access_role']!r}-scoped; "
+                        f"a {access_role!r} write cannot retire it."
+                    )
                 conn.execute(
                     "UPDATE memories SET status='deprecated', "
                     "deprecated_reason=?, updated_at=? WHERE id=?",

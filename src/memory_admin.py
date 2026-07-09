@@ -1,10 +1,22 @@
-"""Operator CLI for the memory store — the ACTUAL human gate (se10 / F02).
+"""Operator CLI for the memory store — the human gate (se10 / F02).
 
 Promotion (confirm) and retirement (deprecate) are deliberately not MCP
 tools: a tool that stamps ``actor="human"`` is a forgeable gate — any
 connected agent could self-promote its memories to authoritative. This CLI
 runs as the operator, outside any agent transport, and every promotion
 records WHO confirmed (``--by``), same as a disposition signature in a QMS.
+
+TRUST BOUNDARY (Codex final-pass N01, stated plainly): the enforced
+boundary is the AGENT TRANSPORT — no agent-facing surface can reach
+promotion, and that held under wire-level bypass attempts. This CLI does
+NOT authenticate its caller: ``--by`` is audit metadata, not proof of
+identity. Anything that can invoke this CLI can also open the SQLite
+file directly, so in-CLI credentials would be theater; on this
+single-operator deployment, the OS user IS the principal. If the memory
+store ever serves multiple users or runs on shared infrastructure, that
+assumption breaks and promotion needs a real authorization boundary
+(separate OS user / DB permissions / audited service) — tracked as a
+deployment precondition, not a code TODO.
 
 Usage:
     python src/memory_admin.py --memory-db data/memory.db list [--all]
@@ -33,7 +45,12 @@ def _print(obj: object) -> None:
 def _list(store: MemoryStore, *, include_all: bool) -> None:
     with sqlite3.connect(store.db_path) as conn:
         conn.row_factory = sqlite3.Row
-        sql = "SELECT id, provenance, status, kind, content, source, confirmed_by FROM memories"
+        # access_role included per Codex final-pass N03: the reviewer is
+        # looking at controlled content and must see its classification.
+        sql = (
+            "SELECT id, provenance, access_role, status, kind, content, "
+            "source, confirmed_by FROM memories"
+        )
         if not include_all:
             sql += " WHERE status='active' AND provenance IN ('observed','inferred')"
         sql += " ORDER BY id"
