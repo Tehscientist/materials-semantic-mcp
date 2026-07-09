@@ -84,3 +84,26 @@ now a tracked v1.6 item in materials-rag (Codex's stated condition for
 branch-scope discipline being sound).
 
 Tests after this round: 61 (this repo).
+
+
+---
+
+# Withheld-audit completion — 2026-07-09 (materials-rag branch)
+
+Eight findings, all adopted same-day (materials-rag `ef120ab`):
+
+| Sev | Finding | Disposition |
+|---|---|---|
+| P1 | Trend grading accepted the wrong window (series pass on a window-anchored case) | Fixed: stated-window-only; series kept as metadata. Regrade of stored pub answers: 005 = 1 PASS / 2 FAIL — the fails are real (correct per-month data, careless 'improvement' verdict sentences). Named the deterministic-grader ceiling; verdict-language adjudication is the se11 calibrated-judge case. |
+| P1 | Aggregate exclusion guard missed partial-only (crashed) runs | Fixed + test. |
+| P1 | Real-server round trip never ran in CI; README overclaimed | Fixed: dedicated CI job checks out the sibling repo; README wording matched to reality. |
+| P2 | 'Pinned configuration' asserted, not recorded/enforced | Fixed: per-run config fingerprint (model, budget, prompt sha, cases sha); aggregate refuses mismatched merges. |
+| P2 | Partial state non-atomic; ceiling-skips unwritten | Fixed: atomic tmp+rename everywhere; skips write the partial record. |
+| P2 | Reused --run-id fed old memories to 'isolated' runs | Fixed: isolation unlinks the run-scoped memory.db first. |
+| P2 | Citation validation was label-only ('[real label, p 999]' passed) | Fixed: per-label observed page spans; namespace-tolerant; applies to future runs (recorded pub citation grades disclosed as label-only). |
+| P2 | Stale README status + pre-claim-scope aggregate artifact | Fixed / regenerate-before-publication noted. |
+
+Publication protocol after this round: grader frozen; the publishable
+table comes from a fresh triple run under the frozen grader (recorded
+fingerprints equal by construction), aggregated with the enforced
+guards. Prior runs remain on disk, visibly excluded.
